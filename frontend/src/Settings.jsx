@@ -99,10 +99,18 @@ export default function Settings({ onBack, holo }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model_id: modelId }),
-      })
+      }, 180000)
       if (res.ok) {
+        const data = await res.json()
         setActiveModel(modelId)
-        setMessage(`Выбрана модель: ${modelId}`)
+        const load = data.load
+        if (load && load.status === 'ok') {
+          setMessage(`Выбрана модель: ${modelId} — ${load.message}`)
+        } else if (load && load.status === 'error') {
+          setMessage(`Модель сохранена: ${modelId}. ${load.message}`)
+        } else {
+          setMessage(`Выбрана модель: ${modelId}`)
+        }
       } else {
         const err = await res.text().catch(() => '')
         setMessage('Ошибка выбора модели: ' + err.slice(0, 100))
@@ -123,10 +131,18 @@ export default function Settings({ onBack, holo }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model_id: modelId }),
-      })
+      }, 180000)
       if (res.ok) {
+        const data = await res.json()
         setActiveModel(modelId)
-        setMessage(`Установлена модель: ${modelId}`)
+        const load = data.load
+        if (load && load.status === 'ok') {
+          setMessage(`Установлена модель: ${modelId} — ${load.message}`)
+        } else if (load && load.status === 'error') {
+          setMessage(`Модель сохранена: ${modelId}. ${load.message}`)
+        } else {
+          setMessage(`Установлена модель: ${modelId}`)
+        }
       } else {
         const err = await res.text().catch(() => '')
         setMessage('Ошибка: ' + err.slice(0, 100))

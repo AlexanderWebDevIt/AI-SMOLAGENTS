@@ -1,6 +1,8 @@
 import requests
 import json
 import os
+import shutil
+import subprocess
 import time
 from dotenv import load_dotenv
 
@@ -116,6 +118,75 @@ def set_active_model(model_id: str):
         json.dump({"model_id": model_id, "verified": True}, f, indent=2)
 
 
+def _find_lms_cli():
+    """Locate the LM Studio CLI binary (lms)."""
+    env_path = os.environ.get("LMS_CLI")
+    if env_path:
+        return env_path
+    which = shutil.which("lms")
+    if which:
+        return which
+    for candidate in (
+        os.path.expanduser("~/.lmstudio/bin/lms.exe"),
+        os.path.expanduser("~/.lmstudio/bin/lms"),
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def notify_provider_model_change(model_id: str) -> dict:
+    """
+    Send the model-switch command to the active local provider.
+
+    For LM Studio this runs `lms load <model_id> --identifier <model_id> -y`,
+    so the studio actually loads the selected model (the harness previously
+    only wrote data/active-model.json and never told the studio anything).
+
+    Returns a dict for the API response: {"status": ok|skipped|error, ...}.
+    """
+    config = get_provider_config()
+    base_url = config.get("base_url", "")
+    is_lm_studio = (
+        config.get("type") == "local"
+        and ("1234" in base_url or config.get("name") == "LM Studio")
+    )
+    if not is_lm_studio:
+        return {"status": "skipped", "message": "Активный провайдер не LM Studio — команда не требуется"}
+
+    lms = _find_lms_cli()
+    if not lms:
+        return {
+            "status": "error",
+            "message": "CLI LM Studio (lms) не найден. Включите его: LM Studio → Settings → Developer → Install lms CLI",
+        }
+
+    try:
+        proc = subprocess.run(
+            # -c 32768: контекст, комфортный для многошаговых задач с инструментами.
+            # Расчёт LM Studio: gpt-oss-20b при 32768 ~14 GiB суммарно — влезает в 32 ГБ RAM.
+            # (8192 было мало: каждый шаг агента добавляет в промпт ~3-4k символов.)
+            [lms, "load", model_id, "--identifier", model_id, "-y", "-c", "32768"],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        output = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode == 0:
+            return {"status": "ok", "message": f"LM Studio: модель {model_id} загружена"}
+        # Модель уже загружена с этим identifier — считаем успехом
+        if "already exists" in output.lower():
+            return {"status": "ok", "message": f"LM Studio: модель {model_id} уже загружена"}
+        return {
+            "status": "error",
+            "message": f"LM Studio не загрузил модель (код {proc.returncode}): {output.strip()[:300]}",
+        }
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "message": "Превышено время ожидания загрузки модели в LM Studio (600с)"}
+    except Exception as e:
+        return {"status": "error", "message": f"Ошибка запуска lms: {e}"}
+
+
 def is_model_available(model_id: str) -> bool:
     if not model_id:
         return False
@@ -202,3 +273,49 @@ def set_active_provider(provider_id: str):
     if config:
         os.environ["OPENAI_BASE_URL"] = config.get("base_url", "")
         os.environ["OPENAI_API_KEY"] = config.get("api_key", "")
+
+
+def get_active_model_context() -> dict:
+    """
+    Выделенный/максимальный контекст активной модели из LM Studio
+    (GET /api/v0/models/{id} → loaded_context_length, max_context_length).
+
+    Возвращает None-поля, если провайдер не LM Studio или модель не загружена.
+    """
+    config = get_provider_config()
+    base_url = config.get("base_url", "")
+    model_id = get_active_model()
+    info = {
+        "model_id": model_id,
+        "provider": config.get("name", ""),
+        "max_context_length": None,
+        "loaded_context_length": None,
+        "state": "unknown",
+    }
+    is_lm_studio = (
+        config.get("type") == "local"
+        and ("1234" in base_url or config.get("name") == "LM Studio")
+    )
+    if not is_lm_studio or not model_id:
+        return info
+
+    try:
+        # base_url вида http://host:1234/v1 → внутренний API живёт в корне: /api/v0/models/{id}
+        base = base_url.rstrip("/")
+        if base.endswith("/v1"):
+            base = base[:-3]
+        r = requests.get(
+            f"{base}/api/v0/models/{model_id}",
+            headers={"Authorization": f"Bearer {config.get('api_key', 'lm-studio')}"},
+            timeout=5,
+        )
+        r.raise_for_status()
+        d = r.json()
+        info.update({
+            "max_context_length": d.get("max_context_length"),
+            "loaded_context_length": d.get("loaded_context_length"),
+            "state": d.get("state", "unknown"),
+        })
+    except Exception as e:
+        info["error"] = str(e)
+    return info

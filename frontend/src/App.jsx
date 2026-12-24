@@ -70,6 +70,9 @@ function App() {
   const [currentPage, setCurrentPage] = useState('chat')
   const [activeModel, setActiveModel] = useState('')
   const [attachments, setAttachments] = useState([])
+  const [ctxInfo, setCtxInfo] = useState(null) // {loaded_context_length, max_context_length, state}
+  const [lastUsage, setLastUsage] = useState(null) // токены последнего запроса
+  const [sessionTokens, setSessionTokens] = useState(0) // суммарно токенов за сессию
   const sessionLoadRef = useRef(0)
   const messagesEnd = useRef(null)
   const inputCache = useRef({})
@@ -97,7 +100,16 @@ function App() {
 
   useEffect(() => {
     loadSessions()
+    loadContext()
   }, [])
+
+  const loadContext = async () => {
+    try {
+      const res = await fetchWithTimeout(`${API_URL}/api/models/context`, {}, 5000)
+      const data = await res.json()
+      setCtxInfo(data)
+    } catch (e) {}
+  }
 
   useEffect(() => {
     fetchWithTimeout(`${API_URL}/api/settings`, {}, 5000)
@@ -133,6 +145,7 @@ function App() {
       inputCache.current[data.session.id] = ''
       setActiveSession(data.session)
       setMessages([])
+      setSessionTokens(0)
       return data.session
     } catch (e) {
       return null
@@ -155,8 +168,10 @@ function App() {
           content: m.content,
           contextInfo: m.metadata?.context_info || null,
           attachments: m.metadata?.attachments || null,
+          usage: m.metadata?.context_info?.token_usage || null,
         }))
         setMessages(msgs)
+        setSessionTokens(msgs.reduce((sum, m) => sum + (m.usage?.total_tokens || 0), 0))
       }
     } catch (e) {
       if (loadId === sessionLoadRef.current) {
@@ -248,11 +263,17 @@ function App() {
             try {
               const event = JSON.parse(line.slice(6))
               if (event.stage === 'done') {
-                setMessages(prev => [...prev, { role: 'assistant', content: event.reply, contextInfo: contextInfoRef.current }])
+                const usage = contextInfoRef.current?.token_usage || null
+                if (usage) {
+                  setLastUsage(usage)
+                  setSessionTokens(prev => prev + (usage.total_tokens || 0))
+                }
+                setMessages(prev => [...prev, { role: 'assistant', content: event.reply, contextInfo: contextInfoRef.current, usage }])
                 contextInfoRef.current = null
                 setProgress(null)
                 // Обновляем список сессий — бэкенд мог переименовать сессию
                 loadSessions()
+                loadContext()
               } else if (event.stage === 'error') {
                 setMessages(prev => [...prev, { role: 'assistant', content: event.message || 'Ошибка сервера' }])
                 setProgress(null)
@@ -331,6 +352,32 @@ function App() {
               <span className="model-badge">{activeModel || 'Не выбрана'}</span>
             </div>
 
+            {ctxInfo?.loaded_context_length > 0 && (
+              <div className="context-meter" title={`Выделено модели: ${ctxInfo.loaded_context_length.toLocaleString('ru-RU')} токенов${ctxInfo.max_context_length ? ` · максимум модели: ${ctxInfo.max_context_length.toLocaleString('ru-RU')}` : ''}${ctxInfo.state === 'not-loaded' ? ' · модель не загружена' : ''}`}>
+                <div className="context-meter-label">
+                  <span className="context-meter-title">Контекст</span>
+                  <span className="context-meter-numbers">
+                    {lastUsage
+                      ? `${lastUsage.total_tokens.toLocaleString('ru-RU')} / ${ctxInfo.loaded_context_length.toLocaleString('ru-RU')} токенов · осталось ${Math.max(0, ctxInfo.loaded_context_length - lastUsage.total_tokens).toLocaleString('ru-RU')}`
+                      : `выделено ${ctxInfo.loaded_context_length.toLocaleString('ru-RU')} токенов`}
+                    {sessionTokens > 0 && (
+                      <span className="context-meter-session"> · всего за сессию: {sessionTokens.toLocaleString('ru-RU')}</span>
+                    )}
+                  </span>
+                </div>
+                <div className="context-meter-bar">
+                  <div
+                    className={`context-meter-fill${lastUsage && lastUsage.total_tokens / ctxInfo.loaded_context_length > 0.9 ? ' danger' : lastUsage && lastUsage.total_tokens / ctxInfo.loaded_context_length > 0.7 ? ' warn' : ''}`}
+                    style={{
+                      width: lastUsage
+                        ? `${Math.min(100, (lastUsage.total_tokens / ctxInfo.loaded_context_length) * 100).toFixed(1)}%`
+                        : '0%',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="messages">
               {messages.length === 0 && (
                 <div className="empty-state">
@@ -355,6 +402,7 @@ function App() {
                   steps={msg.steps}
                   contextInfo={msg.contextInfo}
                   attachments={msg.attachments}
+                  usage={msg.usage}
                 />
               ))}
 

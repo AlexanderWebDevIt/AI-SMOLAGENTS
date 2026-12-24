@@ -1,5 +1,5 @@
 from app.memory.store import MemoryStore
-from app.rag.engine import RAGEngine
+from app.rag.engine import get_rag_engine
 from app.tools.base import BaseTool
 
 
@@ -37,7 +37,10 @@ class SessionSearchTool(BaseTool):
 
     def execute(self, query: str, limit: int = 5) -> str:
         try:
-            rag_engine = RAGEngine(collection_name="sessions")
+            # Разговоры/документы индексируются в коллекцию assistant_main (см. AgentLoop.run и /api/rag/reindex).
+            # Раньше тут была отдельная коллекция "sessions", которая никогда не заполнялась —
+            # поиск всегда возвращал "No relevant sessions found".
+            rag_engine = get_rag_engine("assistant_main")
             results = rag_engine.search(query, k=limit)
             
             if not results:

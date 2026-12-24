@@ -81,7 +81,7 @@ const Attachments = ({ attachments }) => {
   )
 }
 
-const Message = ({ role, content, steps, contextInfo, attachments }) => {
+const Message = ({ role, content, steps, contextInfo, attachments, usage }) => {
   return (
     <div className={`message ${role}`}>
       <div className="message-avatar">
@@ -90,6 +90,12 @@ const Message = ({ role, content, steps, contextInfo, attachments }) => {
       <div className="message-content">
         <Attachments attachments={attachments} />
         <div className="message-text">{content}</div>
+        {role === 'assistant' && usage && (
+          <div className="message-usage" title="Реальный расход токенов из ответа LM Studio">
+            ⚡ {usage.total_tokens.toLocaleString('ru-RU')} токенов
+            <span className="usage-sub"> (промпт {usage.prompt_tokens.toLocaleString('ru-RU')} + ответ {usage.completion_tokens.toLocaleString('ru-RU')})</span>
+          </div>
+        )}
         {role === 'assistant' && <ContextPanel info={contextInfo} />}
         {steps && steps.length > 0 && (
           <div className="tool-steps">

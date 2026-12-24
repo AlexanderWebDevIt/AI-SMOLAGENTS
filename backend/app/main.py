@@ -20,7 +20,8 @@ def get_memory() -> MemoryStore:
     if _memory_store is None:
         _memory_store = MemoryStore()
     return _memory_store
-from app.models import get_models, get_active_model, set_active_model, get_providers, set_provider, get_provider_config, save_providers, set_active_provider
+from app.models import get_models, get_active_model, set_active_model, get_providers, set_provider, get_provider_config, save_providers, set_active_provider, notify_provider_model_change, get_active_model_context
+from app.config import PROJECT_ROOT
 import tempfile
 import os
 
@@ -74,6 +75,12 @@ async def list_models():
     return {"models": models, "active_model": active}
 
 
+@app.get("/api/models/context")
+async def model_context():
+    """Выделенный/максимальный контекст активной модели (для UI-отслеживания)."""
+    return get_active_model_context()
+
+
 @app.post("/api/models/select")
 async def select_model(req: ModelSelectRequest):
     models = get_models()
@@ -81,7 +88,9 @@ async def select_model(req: ModelSelectRequest):
     if req.model_id not in model_ids:
         raise HTTPException(status_code=400, detail=f"Модель '{req.model_id}' не найдена")
     set_active_model(req.model_id)
-    return {"status": "ok", "active_model": req.model_id}
+    # Шлём команду на загрузку модели в студию (LM Studio), если провайдер локальный
+    load_result = await asyncio.to_thread(notify_provider_model_change, req.model_id)
+    return {"status": "ok", "active_model": req.model_id, "load": load_result}
 
 
 @app.get("/api/providers")
@@ -146,10 +155,7 @@ async def get_document(doc_id: str):
     if not filename:
         raise HTTPException(status_code=404, detail="Документ не найден")
     
-    project_root = os.path.dirname(os.getcwd())
-    file_path = os.path.join(project_root, filename)
-    if not os.path.exists(file_path):
-        file_path = os.path.join(os.getcwd(), filename)
+    file_path = os.path.join(PROJECT_ROOT, filename)
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail=f"Файл {filename} не найден")
     

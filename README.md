@@ -56,6 +56,41 @@ AI-smolagents/
 │   └── .env.example
 ├── frontend/                # Next.js (будущее)
 └── data/                    # Хранилище данных
+
+## Модуль: HardcodedMemorySkill
+
+`backend/app/memory/hardcoded_skill.py` — middleware для автоматической
+персистентности состояния агента. Работает детерминированно, без участия LLM.
+
+### Триггеры
+
+| Хук | Момент срабатывания |
+|-----|----------------------|
+| `before_tool_call` | Перед вызовом долгого инструмента (`bash`, `code_exec` и др.) |
+| `after_tool_call` | После завершения инструмента |
+| `on_error` | При исключении в инструменте |
+| `on_context_start` | При старте сессии — читает `memory_log.json` для восстановления |
+
+### Логика
+
+1. **Старт задачи** → запись `memory_log.json` со статусом `STARTED`
+2. **Завершение** → `FINISHED` / `FAILED` / `TIMEOUT`
+3. **Сжатие контекста / перезапуск** → `on_context_start()` инжектит
+   recovery-промпт в системное сообщение
+4. **LLM не управляет памятью** — всё делает код
+
+### Формат лога
+
+```json
+{
+  "timestamp": "2026-09-13T16:30:00",
+  "status": "STARTED",
+  "tool": "bash",
+  "data": {
+    "args": {"command": "npm run build", "timeout": 120}
+  }
+}
+```
 ```
 
 ## Технологии
